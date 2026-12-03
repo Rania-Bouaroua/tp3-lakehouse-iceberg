@@ -1,0 +1,84 @@
+# TP3 : le compose du TP2, complété par le Hive Metastore et Spark
+name: tp2-nifi
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: mysql
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: nifi_test
+      MYSQL_USER: nifi
+      MYSQL_PASSWORD: nifi
+    volumes:
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 5s
+      retries: 30
+  phpmyadmin:
+    image: phpmyadmin:5.2
+    container_name: phpmyadmin
+    ports:
+      - "8081:80"
+    environment:
+      PMA_HOST: mysql
+    depends_on:
+      - mysql
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    container_name: minio
+    command: server /data --console-address ":9001"
+    ports:
+      # Comme au TP2 sur ce poste : MinIO publié sur 9010 (API S3) et 9011 (console).
+      # Dans le réseau Docker, Spark et le metastore l'appellent toujours minio:9000.
+      - "9010:9000"
+      - "9011:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    volumes:
+      - minio_data:/data
+  minio-init:
+    image: pgsty/mc:RELEASE.2026-09-16T00-00-00Z
+    container_name: minio-init
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 minioadmin minioadmin; do sleep 2; done;
+      mc mb --ignore-existing local/bronze;
+      mc mb --ignore-existing local/lakehouse;
+      "
+  hive-metastore:
+    build: ./hive
+    image: tp3-hive-metastore:4.2.1
+    container_name: hive-metastore
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "9181:9181"
+    environment:
+      DB_DRIVER: mysql
+    volumes:
+      - ./hive/metastore-site.xml:/opt/hive/conf/metastore-site.xml.template:ro
+      - ./hive/core-site.xml:/opt/hive/conf/core-site.xml.template:ro
+  spark:
+    build: ./spark
+    image: tp3-spark:3.5.9
+    container_name: spark
+    depends_on:
+      - hive-metastore
+      - minio
+    command: ["sleep", "infinity"]
+    ports:
+      - "4040:4040"
+    volumes:
+      - ./spark/conf:/opt/spark/conf:ro
+      - ./jobs:/opt/tp3/jobs
+volumes:
+  mysql_data:
+  minio_data:

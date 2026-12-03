@@ -1,0 +1,6 @@
+# Données et binaires téléchargés
+data/
+duckdb/duckdb.exe
+duckdb/*.duckdb
+__pycache__/
+*.pdf
